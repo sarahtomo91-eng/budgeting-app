@@ -202,7 +202,7 @@
     let html = rateWarning();
 
     if (sum.count === 0) {
-      return html + staffCard() + `<div class="empty">Nothing recorded for ${esc(monthLabel(ui.month))} yet.<br>Tap <b>+</b> to add a payment.</div>`;
+      return html + `<div class="empty">Nothing recorded for ${esc(monthLabel(ui.month))} yet.<br>Tap <b>+</b> to add a payment.</div>`;
     }
 
     const cash = sum.byPaymentType.cash || 0;
@@ -211,8 +211,6 @@
       <div class="big num">${usd(sum.spent)}</div>
       <div class="small muted">${sum.count} payment${sum.count === 1 ? '' : 's'} · ${usd(cash, { whole: true })} cash · ${usd(sum.spent - cash, { whole: true })} card</div>
     </div>`;
-
-    html += staffCard();
 
     const cats = Object.entries(sum.byCategory).sort((x, y) => y[1] - x[1]);
     const top = cats[0][1];
@@ -237,12 +235,13 @@
     return html;
   }
 
-  // Staff: who is paid how often, what's been paid this month, who is next.
-  function staffCard() {
-    const st = C.scheduleStatus(state, 'staff', ui.month, C.todayISO());
+  // A category's regular payments (e.g. staff): who is paid how often,
+  // what's been paid this month and who is next.
+  function scheduleCard(categoryId) {
+    const st = C.scheduleStatus(state, categoryId, ui.month, C.todayISO());
     if (!st.rows.length) return '';
     const isNow = ui.month === C.monthKey(C.todayISO());
-    let html = `<div class="card"><h2>Staff <small>paid ${usd(st.paid, { whole: true })} of about ${usd(st.perMonth, { whole: true })} this month</small></h2><ul class="rows">`;
+    let html = `<div class="card"><h2>Schedule <small>paid ${usd(st.paid, { whole: true })} of about ${usd(st.perMonth, { whole: true })} this month</small></h2><ul class="rows">`;
     for (const r of st.rows.sort((a, b) => b.perMonth - a.perMonth)) {
       const w = C.walletById(state, r.item.walletId);
       const cur = w ? w.currency : 'USD';
@@ -266,6 +265,8 @@
         <div class="big num">${usd(total)}</div>
         <div class="small muted">${list.length} payment${list.length === 1 ? '' : 's'}</div>
       </div>`;
+    // Regular payments in this category (e.g. staff): schedule and who's next.
+    html += scheduleCard(id);
     if (!list.length) return html + `<div class="empty">Nothing in this category for ${esc(monthLabel(ui.month))}.</div>`;
     let day = null;
     html += `<div class="card"><ul class="rows">`;
