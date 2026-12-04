@@ -30,6 +30,11 @@ really spending each month.
   costs are added to the budget in the months they're due.
 - **Overview** – total spent in USD, budget left, spending split by wallet
   and currency, cash vs card, and spending by category.
+- **Upload a statement** (shared version, Spending tab) – a PDF, photo,
+  screenshot or CSV. Claude reads it in the app (`js/import.js`, through the
+  artifact's `sample` capability), sorts payments into categories following
+  the import rules below, and leaves out ones already in the app. Nothing is
+  added until the family ticks and confirms the list.
 - **Export** – CSV per month or for everything; JSON backup and restore.
 
 Categories are set up for local life (generator/solar, domestic staff,

@@ -13,6 +13,7 @@
   let state = null;
   let user = null; // Claude `user` capability, when shared
   let downloads = null; // Claude `downloads` capability, when shared
+  let sampleFn = null; // Claude `sample` capability: reads uploaded statements
   const people = {}; // id -> first name, for "added by"
   const prefs = loadPrefs();
   const ui = { tab: 'home', month: C.monthKey(C.todayISO()), filter: 'all' };
@@ -317,7 +318,10 @@
       ['all', 'All'], ['expense', 'Spending'], ['cash', 'Cash'], ['card', 'Card'],
       ['cur:USD', 'USD'], ['cur:GBP', 'GBP'], ['cur:ZAR', 'ZAR'], ['transfer', 'Moves'],
     ];
-    let html = `<div class="card"><div class="chips">${filters
+    let html = sampleFn
+      ? `<button class="btn primary block" data-action="open-import" style="margin-bottom:14px">⬆ Upload a statement</button>`
+      : '';
+    html += `<div class="card"><div class="chips">${filters
       .map(([k, l]) => `<label><input type="radio" name="txn-filter" value="${k}" ${ui.filter === k ? 'checked' : ''}>${l}</label>`)
       .join('')}</div></div>`;
 
@@ -794,6 +798,118 @@
     }, footer);
   }
 
+  // ---------- statement upload ----------
+
+  let importCtl = null;
+
+  // Ids for statement entries follow the bank: monzo_tx_…, wise_CARD-…
+  function importPrefix(walletId) {
+    if (walletId === 'gbp_card') return 'monzo';
+    if (walletId.startsWith('wise_')) return 'wise';
+    return walletId;
+  }
+
+  function openImport() {
+    const wallets = activeWallets().filter((w) => w.type !== 'cash');
+    const chosen = prefs.importWallet || 'gbp_card';
+    const body = `<p class="small muted" style="margin-top:0">A PDF, a photo or screenshot, or a CSV from your bank. Claude reads it and sorts the payments into your categories, leaving out transfers between your own accounts, cash withdrawals and income. You check the list before anything is added.</p>
+      <div class="field"><label for="imp-file">Statement</label><input type="file" id="imp-file" name="file" accept=".pdf,.csv,application/pdf,text/csv,image/*"></div>
+      <div class="field"><label for="imp-wallet">Which account is it from?</label><select id="imp-wallet" name="walletId">${wallets
+        .map((w) => `<option value="${esc(w.id)}" ${w.id === chosen ? 'selected' : ''}>${esc(w.name)} (${esc(w.currency)})</option>`).join('')}</select></div>
+      <div id="imp-status" class="small"></div>`;
+    const form = openSheet('Upload a statement', body, (fd) => {
+      const file = fd.get('file');
+      if (!file || !file.size) return 'Choose a statement file';
+      prefs.importWallet = fd.get('walletId');
+      savePrefs();
+      readStatement(form, file, C.walletById(state, fd.get('walletId')));
+      return true;
+    });
+    form.querySelector('button[type=submit]').textContent = 'Read statement';
+  }
+
+  async function readStatement(form, file, wallet) {
+    const status = form.querySelector('#imp-status');
+    const submit = form.querySelector('button[type=submit]');
+    submit.disabled = true;
+    status.innerHTML = `<div class="alert">Reading your statement… this can take up to a minute.
+      <div class="btn-row"><button type="button" class="btn small" data-action="stop-import">Stop</button></div></div>`;
+    importCtl = new AbortController();
+    try {
+      const limits = await sampleFn.limits().catch(() => null);
+      const maxImages = limits && limits.images ? limits.images.maxCount : 0;
+      const payload = await window.BudgetImport.readFile(file, maxImages);
+      if (payload.images && !maxImages) throw new Error('Pictures of statements can’t be read here. Try a PDF or CSV.');
+      const prompt = window.BudgetImport.buildPrompt(state, wallet, payload);
+      const raw = await sampleFn.json(prompt, payload.images ? { images: payload.images, signal: importCtl.signal } : { signal: importCtl.signal });
+      const rows = window.BudgetImport.markDuplicates(window.BudgetImport.normalise(raw, state), state, wallet, importPrefix(wallet.id));
+      if (!rows.length) throw new Error('No payments were found in that file.');
+      showImportReview(rows, wallet, payload.pagesSkipped);
+    } catch (e) {
+      submit.disabled = false;
+      const msg = {
+        cancelled: 'Stopped.',
+        not_granted: 'Claude needs your permission to read statements. Try again and choose Allow.',
+        rate_limited: 'Too many requests just now. Try again in a few minutes.',
+        invalid_json: 'Claude couldn’t turn that statement into a list. Try again, or try a clearer file.',
+        image_rejected: 'That picture couldn’t be read. Try a clearer photo or a PDF.',
+        prompt_too_large: 'That statement is too long. Try a shorter date range.',
+      }[e && e.code] || (e && e.message && !e.code ? e.message : 'Something went wrong reading the statement. Try again.');
+      status.innerHTML = `<div class="alert danger">${esc(msg)}</div>`;
+    } finally {
+      importCtl = null;
+    }
+  }
+
+  function showImportReview(rows, wallet, pagesSkipped) {
+    const catOptions = (sel) => state.categories
+      .map((c) => `<option value="${esc(c.id)}" ${c.id === sel ? 'selected' : ''}>${esc(c.icon)} ${esc(c.name)}</option>`).join('')
+      + `<option value="amex_unsorted" ${sel === 'amex_unsorted' ? 'selected' : ''}>💳 Amex – not broken down</option>`;
+    let body = `<p class="small muted" style="margin-top:0">${rows.length} transactions found on ${esc(wallet.name)}. Ticked ones will be added; change a category if it’s wrong.${pagesSkipped ? ` Only the first pages were read; upload the rest separately.` : ''}</p><ul class="rows import-rows">`;
+    rows.forEach((r, i) => {
+      const why = r.duplicate ? 'Already in the app' : !r.include ? (r.reason || 'Left out') : '';
+      body += `<li><input type="checkbox" name="pick" value="${i}" id="pick-${i}" ${r.include && !r.duplicate ? 'checked' : ''} aria-label="Add ${esc(r.description)}">
+        <div class="grow"><label for="pick-${i}" class="title">${esc(r.description || 'Payment')}</label>
+          <div class="small muted">${esc(dayLabel(r.date))}${why ? ` · <span class="pill">${esc(why)}</span>` : ''}</div>
+          <select name="cat-${i}" class="import-cat" aria-label="Category">${catOptions(r.categoryId)}</select></div>
+        <div class="num"><b>${money(r.amount, wallet.currency)}</b></div></li>`;
+    });
+    body += `</ul>`;
+    const form = openSheet('Check before adding', body, (fd) => {
+      const picks = fd.getAll('pick').map(Number);
+      if (!picks.length) return 'Tick at least one payment, or close to cancel';
+      if (picks.some((i) => fd.get(`cat-${i}`) === 'amex_unsorted') && !state.categories.some((c) => c.id === 'amex_unsorted')) {
+        store.putCategory({ id: 'amex_unsorted', name: 'Amex – not broken down', icon: '💳', order: 19.5 });
+      }
+      const now = Date.now();
+      picks.forEach((i, n) => {
+        const r = rows[i];
+        const t = {
+          id: r.id || C.uid(),
+          type: 'expense',
+          amount: r.amount,
+          walletId: wallet.id,
+          categoryId: fd.get(`cat-${i}`) || r.categoryId,
+          date: r.date,
+          note: r.description,
+          source: importPrefix(wallet.id),
+          createdAt: now + n,
+        };
+        if (store.meId) t.createdBy = store.meId;
+        store.putTxn(t);
+      });
+      toast(`Added ${picks.length} payment${picks.length === 1 ? '' : 's'}`);
+      return null;
+    });
+    form.querySelector('button[type=submit]').textContent = `Add ticked payments`;
+    const count = () => {
+      const n = form.querySelectorAll('input[name=pick]:checked').length;
+      form.querySelector('button[type=submit]').textContent = `Add ${n} payment${n === 1 ? '' : 's'}`;
+    };
+    form.addEventListener('change', count);
+    count();
+  }
+
   // ---------- actions ----------
 
   async function fetchRates() {
@@ -938,6 +1054,8 @@
     },
     'budget-from-fixed': setBudgetsFromFixed,
     'budget-from-last': setBudgetsFromLastMonth,
+    'open-import': () => openImport(),
+    'stop-import': () => importCtl && importCtl.abort(),
     'export-csv-month': () => download(`budget-${ui.month}.csv`, C.toCSV(state, ui.month), 'text/csv'),
     'export-csv-all': () => download(`budget-all-${C.todayISO()}.csv`, C.toCSV(state), 'text/csv'),
     'export-json': () => download(`family-budget-backup-${C.todayISO()}.json`, JSON.stringify(state, null, 2), 'application/json'),
@@ -975,6 +1093,7 @@
     if (e.target.id === 'rates-form') return saveRates(e.target);
     if (e.target.closest('#sheet') && sheetSubmit) {
       const err = sheetSubmit(new FormData(e.target));
+      if (err === true) return; // the sheet carries on by itself (e.g. reading a statement)
       if (err) return toast(err);
       closeSheet();
       render();
@@ -1022,6 +1141,7 @@
       if (!db) return showProblem('Make sure you are signed in to Claude, then reload this page.');
       user = await window.claude.use('user');
       downloads = await window.claude.use('downloads');
+      sampleFn = await window.claude.use('sample');
       const meId = user ? await user.id() : null;
       store = window.BudgetStore.createShared(C, db, meId);
     }

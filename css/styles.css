@@ -306,3 +306,7 @@ table.simple td.num, table.simple th.num { text-align: right; }
 .total-card .label { font-size: 0.8rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.03em; }
 .total-card .big { font-size: 2rem; font-weight: 700; margin: 2px 0; }
 .rows .chev { color: var(--muted); font-size: 1.4rem; }
+.import-rows li { align-items: flex-start; }
+.import-rows input[type=checkbox] { width: 22px; height: 22px; margin-top: 2px; flex-shrink: 0; }
+.import-rows label.title { display: block; }
+.import-cat { margin-top: 6px; width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); font-size: 0.85rem; }
