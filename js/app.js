@@ -194,106 +194,68 @@
       <div class="btn-row"><button class="btn small primary" data-action="goto-rates">Update rates</button></div></div>`;
   }
 
+  // Overview: where the money went this month, biggest category first.
+  // Tapping a category opens its entries for the month (ui.cat).
   function viewHome() {
-    const report = C.budgetReport(state, ui.month);
-    const sum = report.summary;
-    const today = C.todayISO();
-    const status = C.recurringStatus(state, ui.month, today);
-    const paidCount = status.filter((s) => s.paid).length;
-    const needs = C.cashNeeds(state, ui.month, today);
-    const left = report.totalBudget - sum.spent;
-
+    if (ui.cat) return viewCategory(ui.cat);
+    const sum = C.monthSummary(state, ui.month);
     let html = rateWarning();
 
-    if (state.transactions.length === 0) {
-      html += `<div class="card"><h2>Getting started</h2>
-        <ol class="small">
-          <li>Check your <b>wallets</b> (USD cash, GBP card, ZAR card…) in Settings and add opening balances if you want to track how much cash is in the house.</li>
-          <li>Set today's <b>exchange rates</b>.</li>
-          <li>Check your <b>regular costs</b> (wages, school fees, WiFi, DStv…) under “Regular” – change the amount, wallet or due day if needed.</li>
-          <li>Tap <b>+</b> whenever you pay for something. Pick the wallet and category – the app converts everything to USD for you.</li>
-        </ol></div>`;
+    if (sum.count === 0) {
+      return html + `<div class="empty">Nothing recorded for ${esc(monthLabel(ui.month))} yet.<br>Tap <b>+</b> to add a payment.</div>`;
     }
 
-    html += `<div class="stats">
-      <div class="stat"><div class="label">Spent (USD)</div><div class="value num">${usd(sum.spent)}</div>
-        <div class="small muted">${sum.count} payment${sum.count === 1 ? '' : 's'}</div></div>
-      <div class="stat"><div class="label">Budget left</div><div class="value num ${left < 0 ? 'danger' : ''}">${report.totalBudget ? usd(left) : '—'}</div>
-        <div class="small muted">${report.totalBudget ? 'of ' + usd(report.totalBudget, { whole: true }) : 'No budget set'}</div></div>
-      <div class="stat"><div class="label">Paid in cash</div><div class="value num">${usd(sum.byPaymentType.cash || 0)}</div>
-        <div class="small muted">${sum.spent ? Math.round(((sum.byPaymentType.cash || 0) / sum.spent) * 100) + '% of spending' : '&nbsp;'}</div></div>
-    </div><div style="height:14px"></div>`;
+    const cash = sum.byPaymentType.cash || 0;
+    html += `<div class="card total-card">
+      <div class="label">Spent in ${esc(monthLabel(ui.month))}</div>
+      <div class="big num">${usd(sum.spent)}</div>
+      <div class="small muted">${sum.count} payment${sum.count === 1 ? '' : 's'} · ${usd(cash, { whole: true })} cash · ${usd(sum.spent - cash, { whole: true })} card</div>
+    </div>`;
 
-    // Cash planning
-    const needRows = needs.filter((n) => n.due > 0);
-    if (needRows.length) {
-      html += `<div class="card"><h2>Still to pay this month <small>fixed costs</small></h2><ul class="rows">`;
-      for (const n of needRows) {
-        const w = C.walletById(state, n.walletId);
-        const cur = w ? w.currency : 'USD';
-        html += `<li><div class="grow"><div class="title">${esc(walletName(n.walletId))}</div>
-          <div class="small muted">Balance ${money(n.balance, cur)}${n.shortfall > 0 ? ` · <b class="danger">need ${money(n.shortfall, cur)} more</b>` : ' · <span class="ok">covered</span>'}</div></div>
-          <div class="num right"><b>${money(n.due, cur)}</b></div></li>`;
-      }
-      html += `</ul></div>`;
+    const cats = Object.entries(sum.byCategory).sort((x, y) => y[1] - x[1]);
+    const top = cats[0][1];
+    html += `<div class="card"><h2>By category <small>tap for details</small></h2><ul class="rows">`;
+    for (const [id, amount] of cats) {
+      const cat = C.categoryById(state, id);
+      const n = C.transactionsInMonth(state, ui.month).filter((t) => t.type === 'expense' && t.categoryId === id).length;
+      const pct = Math.round((amount / sum.spent) * 100);
+      html += `<li class="clickable" data-action="open-category" data-id="${esc(id)}"><div class="icon">${esc(cat.icon)}</div><div class="grow">
+        <div style="display:flex;justify-content:space-between;gap:8px"><span class="title">${esc(cat.name)}</span><span class="num"><b>${usd(amount)}</b></span></div>
+        <div class="bar"><div style="width:${((amount / top) * 100).toFixed(1)}%"></div></div>
+        <div class="small muted">${pct}% · ${n} payment${n === 1 ? '' : 's'}</div></div>
+        <div class="chev" aria-hidden="true">›</div></li>`;
     }
+    html += `</ul></div>`;
 
-    // Upcoming fixed costs
-    if (status.length) {
-      const unpaid = status.filter((s) => !s.paid);
-      html += `<div class="card"><h2>Regular costs <small>${paidCount} of ${status.length} paid</small></h2>`;
-      if (unpaid.length === 0) html += `<div class="small ok">All regular costs paid for ${esc(monthLabel(ui.month))} 🎉</div>`;
-      else html += `<ul class="rows">${unpaid.slice(0, 5).map(recurringRow).join('')}</ul>`;
-      if (unpaid.length > 5) html += `<button class="btn small" data-tab="fixed">See all ${unpaid.length} unpaid</button>`;
-      html += `</div>`;
-    }
-
-    // By currency / wallet
-    const walletIds = Object.keys(sum.byWallet);
-    if (walletIds.length) {
-      html += `<div class="card"><h2>How you paid <small>native → USD</small></h2><table class="simple"><thead><tr><th>Wallet</th><th class="num">Spent</th><th class="num">≈ USD</th></tr></thead><tbody>`;
-      walletIds
-        .sort((a, b) => sum.byWallet[b].usd - sum.byWallet[a].usd)
-        .forEach((id) => {
-          const w = C.walletById(state, id);
-          const v = sum.byWallet[id];
-          html += `<tr><td>${walletPill(w) || esc(id)}</td><td class="num">${money(v.native, w ? w.currency : 'USD')}</td><td class="num">${usd(v.usd)}</td></tr>`;
-        });
-      html += `</tbody></table>`;
-      const cash = sum.byPaymentType.cash || 0;
-      if (sum.spent > 0) {
-        const pct = Math.round((cash / sum.spent) * 100);
-        html += `<div class="small muted" style="margin-top:10px">Cash: <b>${usd(cash)}</b> (${pct}%) · Card &amp; other: <b>${usd(sum.spent - cash)}</b> (${100 - pct}%)</div>`;
-      }
-      html += `</div>`;
-    }
-
-    // Categories
-    const catRows = report.rows.filter((r) => r.spent > 0 || r.budget > 0).sort((a, b) => b.spent - a.spent);
-    if (catRows.length) {
-      html += `<div class="card"><h2>Where it went <small>USD</small></h2><ul class="rows">`;
-      for (const r of catRows) {
-        html += `<li><div class="icon">${esc(r.category.icon)}</div><div class="grow">
-          <div style="display:flex;justify-content:space-between;gap:8px"><span class="title">${esc(r.category.name)}</span>
-          <span class="num">${usd(r.spent)}${r.budget ? ` <span class="muted small">/ ${usd(r.budget, { whole: true })}</span>` : ''}</span></div>
-          ${r.budget ? pctBar(r.spent, r.budget) : ''}</div></li>`;
-      }
-      html += `</ul></div>`;
-    }
-
-    // Balances
-    html += `<div class="card"><h2>Wallet balances <small>tracked in the app</small></h2><ul class="rows">`;
-    let totalUsd = 0;
-    for (const w of activeWallets()) {
-      const bal = C.walletBalance(state, w.id);
-      const balUsd = C.toBase(state, bal, w.currency, C.todayISO());
-      totalUsd += balUsd;
-      html += `<li><div class="grow"><div class="title">${esc(w.name)}</div><div class="small muted">${esc(C.WALLET_TYPES[w.type] || w.type)} · ${esc(w.currency)}</div></div>
-        <div class="right num"><b class="${bal < 0 ? 'danger' : ''}">${money(bal, w.currency)}</b>${w.currency !== 'USD' ? `<div class="small muted">≈ ${usd(balUsd)}</div>` : ''}</div></li>`;
-    }
-    html += `</ul><div class="small muted" style="margin-top:6px">Total ≈ <b>${usd(totalUsd)}</b>. Balances are only right if you set opening balances in Settings and record withdrawals/exchanges with “Move money”.</div></div>`;
-
+    const biggest = C.transactionsInMonth(state, ui.month)
+      .filter((t) => t.type === 'expense')
+      .sort((x, y) => C.txnBase(state, y) - C.txnBase(state, x))
+      .slice(0, 5);
+    html += `<div class="card"><h2>Biggest payments</h2><ul class="rows">${biggest.map(txnRow).join('')}</ul></div>`;
     return html;
+  }
+
+  function viewCategory(id) {
+    const cat = C.categoryById(state, id);
+    const list = C.transactionsInMonth(state, ui.month).filter((t) => t.type === 'expense' && t.categoryId === id);
+    const total = list.reduce((a, t) => a + C.txnBase(state, t), 0);
+    let html = `<button class="btn small" data-action="close-category">‹ All categories</button>
+      <div class="card total-card" style="margin-top:12px">
+        <div class="label">${esc(cat.icon)} ${esc(cat.name)} · ${esc(monthLabel(ui.month))}</div>
+        <div class="big num">${usd(total)}</div>
+        <div class="small muted">${list.length} payment${list.length === 1 ? '' : 's'}</div>
+      </div>`;
+    if (!list.length) return html + `<div class="empty">Nothing in this category for ${esc(monthLabel(ui.month))}.</div>`;
+    let day = null;
+    html += `<div class="card"><ul class="rows">`;
+    for (const t of list) {
+      if (t.date !== day) {
+        day = t.date;
+        html += `<li class="small muted" style="padding-top:14px"><b>${esc(dayLabel(t.date))}</b></li>`;
+      }
+      html += txnRow(t);
+    }
+    return html + `</ul></div>`;
   }
 
   function recurringRow(s) {
@@ -900,6 +862,8 @@
   const actions = {
     'open-add': () => openTxnSheet(),
     'close-sheet': closeSheet,
+    'open-category': (el) => { ui.cat = el.dataset.id; render(); window.scrollTo(0, 0); },
+    'close-category': () => { ui.cat = null; render(); },
     'month-prev': () => { ui.month = C.shiftMonth(ui.month, -1); render(); },
     'month-next': () => { ui.month = C.shiftMonth(ui.month, 1); render(); },
     'goto-rates': () => { ui.tab = 'settings'; render(); document.getElementById('rates-card').scrollIntoView(); },
@@ -971,6 +935,7 @@
     const tabBtn = e.target.closest('[data-tab]');
     if (tabBtn) {
       ui.tab = tabBtn.dataset.tab;
+      ui.cat = null;
       render();
       window.scrollTo(0, 0);
       return;

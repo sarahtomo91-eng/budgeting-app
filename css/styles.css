@@ -103,7 +103,7 @@ main { max-width: 760px; margin: 0 auto; padding: 16px; outline: none; }
   right: 0;
   z-index: 5;
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(3, 1fr);
   background: var(--card);
   border-top: 1px solid var(--line);
   padding-bottom: env(safe-area-inset-bottom);
@@ -303,3 +303,6 @@ table.simple td.num, table.simple th.num { text-align: right; }
 .confirm-msg { margin: 0 0 8px; font-size: 1rem; }
 .btn.primary.danger-fill { background: var(--danger); border-color: var(--danger); }
 .xe-link { float: right; color: var(--brand); font-weight: 600; text-decoration: none; }
+.total-card .label { font-size: 0.8rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.03em; }
+.total-card .big { font-size: 2rem; font-weight: 700; margin: 2px 0; }
+.rows .chev { color: var(--muted); font-size: 1.4rem; }
