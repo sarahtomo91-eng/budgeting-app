@@ -48,6 +48,26 @@ things at once never overwrite each other. The family setup was loaded into
 that database directly, so `js/family-setup.js` only applies to the
 single-phone version below.
 
+## Adding statements – rules
+
+How the family's accounts relate, and what to leave out when adding
+statement entries to the shared app, so nothing is counted twice:
+
+- **Accounts:** Monzo (GBP card, `gbp_card`), Wise (GBP and USD balances,
+  `wise_gbp` / `wise_usd`), Amex (statement not added yet), a local USD card
+  in Zimbabwe (`usd_card`) and cash (`usd_cash`, `zar_cash`).
+- **Leave out money moving between our own accounts.** It is not spending:
+  - transfers from Wise to Monzo (they fund the Amex payment);
+  - Monzo payments to Amex (paying off the card). Amex spending counts from
+    the Amex statement itself, purchase by purchase.
+  - cash withdrawals (ATM) – the cash is recorded when it is spent.
+- **Leave out income.** The app tracks spending only.
+- **Runners:** card payments in rand for goods from South Africa are the
+  goods; the USD cash paid to the runner to bring them in is `runner_sa`.
+- **Avoid duplicates:** entry ids are `<bank>_<bank's transaction id>`
+  (e.g. `wise_CARD-4438715590`, `monzo_tx_…`). Check the id exists before
+  adding, and check for cash entries the family already added by hand.
+
 ## Our family setup
 
 `js/family-setup.js` holds our regular costs and budgets. They load into the
