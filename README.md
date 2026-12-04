@@ -58,8 +58,13 @@ statement entries to the shared app, so nothing is counted twice:
   in Zimbabwe (`usd_card`) and cash (`usd_cash`, `zar_cash`).
 - **Leave out money moving between our own accounts.** It is not spending:
   - transfers from Wise to Monzo (they fund the Amex payment);
-  - Monzo payments to Amex (paying off the card). Amex spending counts from
-    the Amex statement itself, purchase by purchase.
+  - Monzo payments to Amex, **once the Amex statement for that period has
+    been added** – the purchases on it are the spending.
+- **Amex without its statement:** record each Monzo payment to Amex as one
+  expense, category `amex_unsorted` ("Amex – not broken down"; create it if
+  missing), note "Amex payment (statement not added yet)", id
+  `monzo_<id>`. When the Amex statement covering it arrives, add its
+  purchases with their categories and delete the matching payment entry.
   - cash withdrawals (ATM) – the cash is recorded when it is spent.
 - **Leave out income.** The app tracks spending only.
 - **Runners:** card payments in rand for goods from South Africa are the
