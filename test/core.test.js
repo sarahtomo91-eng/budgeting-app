@@ -215,3 +215,23 @@ test('a fund carries unspent budget into later months', () => {
   assert.equal(row('2027-01').carried, 250);
   assert.equal(row('2026-09').carried, 0, 'nothing before the fund started');
 });
+
+test('weekly and fortnightly staff: monthly cost, paid this month, next due', () => {
+  const s = freshState();
+  s.recurring = [
+    { id: 'g', name: 'Gardener', amount: 120, frequency: 'fortnightly', walletId: 'usd_cash', categoryId: 'staff', dayOfMonth: 1 },
+    { id: 'n', name: 'Night nurse', amount: 70, frequency: 'weekly', walletId: 'usd_cash', categoryId: 'staff', dayOfMonth: 1 },
+    { id: 'm', name: 'Maid', amount: 924, walletId: 'usd_cash', categoryId: 'staff', dayOfMonth: 25 },
+  ];
+  s.transactions = [{ id: 't', type: 'expense', amount: 120, walletId: 'usd_cash', categoryId: 'staff', date: '2026-12-04', recurringId: 'g' }];
+  const st = C.scheduleStatus(s, 'staff', '2026-12', '2026-12-04');
+  const g = st.rows.find((r) => r.item.id === 'g');
+  assert.equal(g.perMonth, 260);
+  assert.equal(g.paid, 120);
+  assert.equal(g.nextDue, '2026-12-18');
+  assert.equal(st.rows.find((r) => r.item.id === 'n').perMonth, 303.33);
+  assert.equal(st.rows.find((r) => r.item.id === 'm').nextDue, '2026-12-25');
+  assert.equal(st.paid, 120);
+  assert.equal(C.monthSummary(s, '2026-12').spent, 120, 'a payment is counted once');
+  assert.equal(C.frequencyLabel(s.recurring[0]), 'Every 2 weeks');
+});

@@ -246,6 +246,15 @@
 
   const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
+  // Regular costs paid every week or two (e.g. staff) instead of monthly.
+  const INTERVAL_DAYS = { weekly: 7, fortnightly: 14 };
+  const PER_MONTH = { weekly: 52 / 12, fortnightly: 26 / 12 };
+
+  function addDays(iso, n) {
+    const [y, m, d] = iso.split('-').map(Number);
+    return todayISO(new Date(y, m - 1, d + n));
+  }
+
   /** True when the item is paid every month (no specific months chosen). */
   function isMonthly(item) {
     return !Array.isArray(item.months) || item.months.length === 0 || item.months.length === 12;
@@ -258,6 +267,8 @@
   }
 
   function frequencyLabel(item) {
+    if (item.frequency === 'weekly') return 'Weekly';
+    if (item.frequency === 'fortnightly') return 'Every 2 weeks';
     if (isMonthly(item)) return 'Monthly';
     const m = [...item.months].sort((a, b) => a - b);
     const names = m.map((n) => MONTH_NAMES[n - 1]).join(', ');
@@ -275,11 +286,53 @@
     return { total: round2(total), monthlyAverage: round2(total / 12) };
   }
 
-  /** Monthly USD amount a recurring item is expected to cost. */
+  /** Monthly USD amount a recurring item is expected to cost
+   *  (weekly and fortnightly amounts averaged over the year). */
   function recurringBase(state, item, month) {
     const w = walletById(state, item.walletId);
     const date = `${month}-01`;
-    return toBase(state, item.amount, w ? w.currency : BASE, date);
+    return round2(toBase(state, item.amount, w ? w.currency : BASE, date) * (PER_MONTH[item.frequency] || 1));
+  }
+
+  /**
+   * Regular payments in one category (e.g. staff) for `month`: what each
+   * costs a month, what has been paid this month, when it was last paid
+   * and when the next payment is due.
+   */
+  function scheduleStatus(state, categoryId, month, today) {
+    const now = today || todayISO();
+    const rows = state.recurring
+      .filter((r) => r.active !== false && r.categoryId === categoryId)
+      .map((item) => {
+        const all = state.transactions
+          .filter((t) => t.recurringId === item.id)
+          .sort((a, b) => (a.date < b.date ? -1 : 1));
+        const payments = all.filter((t) => (t.forMonth || monthKey(t.date)) === month);
+        const lastPaid = all.length ? all[all.length - 1].date : null;
+        let nextDue = null;
+        if (INTERVAL_DAYS[item.frequency]) {
+          nextDue = lastPaid ? addDays(lastPaid, INTERVAL_DAYS[item.frequency]) : null;
+        } else {
+          const thisMonth = monthKey(now);
+          const due = (m) => `${m}-${String(Math.min(Number(item.dayOfMonth) || 1, daysInMonth(m))).padStart(2, '0')}`;
+          const paidThisMonth = all.some((t) => (t.forMonth || monthKey(t.date)) === thisMonth);
+          nextDue = paidThisMonth ? due(shiftMonth(thisMonth, 1)) : due(thisMonth);
+        }
+        return {
+          item,
+          perMonth: recurringBase(state, item, month),
+          paid: round2(payments.reduce((a, t) => a + txnBase(state, t), 0)),
+          payments,
+          lastPaid,
+          nextDue,
+          overdue: Boolean(nextDue && nextDue < now),
+        };
+      });
+    return {
+      rows,
+      perMonth: round2(rows.reduce((a, r) => a + r.perMonth, 0)),
+      paid: round2(rows.reduce((a, r) => a + r.paid, 0)),
+    };
   }
 
   /** Fixed monthly costs and whether each has been paid in `month`. */
@@ -500,6 +553,7 @@
     monthSummary,
     recurringStatus,
     recurringBase,
+    scheduleStatus,
     MONTH_NAMES,
     isMonthly,
     isDueInMonth,
